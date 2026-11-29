@@ -56,14 +56,16 @@
 
 继续使用 `tools.courseware_edit`，每次只有一个 HTML 操作。通过 describeTool 核对实时合同：
 
-- 插入：`{kind:"insertHtmlPage",path,pageType:"interactive-html",anchor,verification,note?}`。anchor 为 `{kind:"start"}` / `{kind:"end"}` / `{kind:"after",slideId}`，省略为末尾。与原生布局页按 STORY 页序顺序写入。
+- 插入：`{kind:"insertHtmlPage",path,pageType:"interactive-html",anchor,verification,note?}`。anchor 为 `{kind:"start"}` / `{kind:"end"}` / `{kind:"after",slideId}`，省略为末尾。混排按 STORY 顺序串行写入，直接用前一页写入回执中的 `slideId` 作为 `after` 锚点，计划中的首张用 `start`。
 - 更新：`{kind:"updateHtmlPage",path,pageType:"interactive-html",slideId,verification}`。保持原路径，外层必须带新 `operationId` 及最新 `expected:{editorInstanceId,revision}`；从真实 manifest 获取版本，不沿用上一轮估计值。一次新修改一个操作 ID，同次重试保持同一 ID 和参数。
+
+`sequence.index` 只决定同批 HTML 的相对顺序，同批没有已写入的前序页时从课件开头插入。把带 `sequence` 的导入及 `courseware_importHtmlPage` 留给整套 HTML 流程。混排首次插入和失败后的补插都走上述锚点方式。
 
 成功后记录 `html.path / slideId / sourceDigest / verification` 与原生回执。Host 在当前 Session 绑定源路径与原生页、预览背景和卡片；更新只替换该页受管资源，保留页序、元素身份、教师追加内容及当前几何位置，支持撤销；不重新建页，不覆盖教师备注。源稿不存在、映射缺失或目标已改动时停止该页更新，说明缺口。
 
 ## 失败与交付
 
-验证失败只修该页相应节点或逻辑；最多两轮定向修复仍失败时报告并停止该页写入。`HTML_COURSEWARE_NEEDS_REPAIR` 包含阶段、目标及预期/实际值；`HTML_VERIFICATION_REQUIRED/INCOMPLETE` 不能省略验证后绕过；发布失败不使用临时 URL。
+回执确认 `contentStatus: "notApplied"` 且准备校验失败时，保留原计划位置，只修该页源稿和必要的验证参数，再用该位置的真实锚点补插。最多两轮定向修复仍失败时报告并停止该页写入。`HTML_COURSEWARE_NEEDS_REPAIR` 包含阶段、目标及预期/实际值；`HTML_VERIFICATION_REQUIRED/INCOMPLETE` 不能省略验证后绕过；发布失败不使用临时 URL。
 
 `HTML_PAGE_ALREADY_INSERTED` 改走原页更新；`HTML_UPDATE_VERSION_REQUIRED` 补齐真实版本；`HTML_PAGE_SOURCE_UNAVAILABLE` 不从截图猜测原稿；`HTML_UPDATE_TARGET_CHANGED` 或版本冲突先读取当前页。`HTML_PAGE_OUTCOME_UNKNOWN` / 超时 / 断连先查 operation-status 与实际页，不改路径或操作 ID 重放。生成、验证、发布均不等于 EN 写入完成。
 

@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0.3082",
-  "buildDate": "20261124",
-  "shortCommit": "73a2a54b",
+  "version": "1.0.1.3167",
+  "buildDate": "20261127",
+  "shortCommit": "d1c43f07",
   "defaultEnvironment": "production",
   "release": null,
   "attempt": null,
   "arch": "x64",
   "observability": {},
-  "artifactBuildId": "1.0.0.3082-73a2a54b2c2a-win32-x64-1795508369425-2034adb7",
-  "observabilityDist": "8cdb50f689b55a48ccf2f5098c19d8aa"
+  "artifactBuildId": "1.0.1.3167-d1c43f07c1b9-win32-x64-1795770104392-1940bcf4",
+  "observabilityDist": "13462c1320b1ae1448f1a8f8c9119d96"
 }
