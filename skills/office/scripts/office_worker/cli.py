@@ -155,9 +155,11 @@ def file_facts(path):
     return {"path": str(path), "bytes": after.st_size, "sha256": digest.hexdigest()}
 
 
-def prepare(args, operation, limits=None):
-    with file_io_phase("input_resolve"):
-        path = expand_current_home(args.input).resolve(strict=True)
+def prepare(args, operation, limits=None, *, snapshot_path=None):
+    path = snapshot_path
+    if path is None:
+        with file_io_phase("input_resolve"):
+            path = expand_current_home(args.input).resolve(strict=True)
     document_format = path.suffix.lower().lstrip(".")
     if document_format not in ("docx", "pptx", "xlsx"):
         raise Failure("UNSUPPORTED_FORMAT", "Only DOCX, PPTX, and XLSX are supported; convert older formats first.")

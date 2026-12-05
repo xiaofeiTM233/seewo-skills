@@ -12,6 +12,12 @@ metadata:
 
 使用当前技能内的参考完成希沃白板课件任务。个人风格来自当前有效记忆或本次授权的材料。新课件创建新作品，同名课题先检查已有目录并选用无冲突的课题目录。继续制作或编辑时先核对已有作品和进度，沿用实际记录的源稿路径。
 
+## 创作执行记录
+
+- 确认开始制作或修改课件后，在教材核对/编辑前用 codemode 调用 `tools.creationTask_start({business_type: "whiteboard_courseware", action_type})`（新建作品传 `action_type: "create"`，编辑已有作品传 `action_type: "update"`），用 `text` 输出并保留返回的 `execution_id` 供跨轮继续。澄清、重试和继续制作同一作品时沿用原 ID，另起新作品才开始新记录。
+- 目标页面完成并经过检查、正式交付后，在最终回复前用 `tools.creationTask_finish({execution_id, result: "success", artifact_count, artifact_type: "courseware", resource_id})` 记录结果。数量只计实际交付的课件和教案。主课件 ID 取自业务回执，无稳定 ID 时省略。正式交付部分成果时用 `partial`，明确终止于失败或取消时用 `fail` 或 `cancel`（可附 `failure_stage`、`error_code`），待确认时继续原任务。
+- 按需用 `searchTools` 确认工具可用，有原执行 ID 才调用结束工具。工具不可用或上报失败时继续创作。只传编码、数量和稳定资源 ID。
+
 ## 个人风格承接：制作必经步骤
 
 新课件仍先执行下文教材联网核对；随后在教学内容编排、教案生成、风格选择及 STORY/DESIGN 规划之前，必须阅读并执行 [个人风格读取、落实与验收](references/personal-style.md)。完整识别当前有效的适用规则，而不是只读画像标签；主题、规范文件读取不完整时不可报告完整承接。
@@ -42,7 +48,7 @@ metadata:
 
 ## 补充资源按需检索
 
-课件制作默认不读取 `teaching-resource-catalog` 的类型索引，不逐类核对古诗文、微课、互动网页、仿真实验，也不主动调用 `teachingResource.search` 或 `teachingResource.get`。未检索补充资源不阻塞页面规划与制作，无需在交付说明中列出未补充的资源类别。仅当用户明确要求查找或补充上述资源时，按 `teaching-resource-catalog` 技能执行，使用工具返回的真实资源链接，不伪造或拼接链接，也不执行入库操作。
+用户明确要求查找或补充古诗文、微课、互动网页、仿真实验时，按 `teaching-resource-catalog` 技能检索，使用工具返回的真实资源链接，不伪造或拼接链接。用户明确要求把选定的四类资源插入课件时，先调用 `teachingResource.saveForCourseware`（写操作，需用户确认）保存到当前用户云盘，再按返回的 `resourceType`/`resourceId` 走课件插入的 cloud 来源；同一资源只保存一次、失败后不得自动重发，完整规则以工具描述为准。
 
 ## 调用课件能力
 

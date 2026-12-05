@@ -13,9 +13,22 @@ const usage = `Read the PDF text layer without OCR.\n\n` +
 	`Input limit: 256 MiB; output limits default to 2000 pages and 2000000 UTF-16 units.`;
 
 class Failure extends Error {
-	constructor(code, message) {
-		super(message);
+	constructor(code, message, { phase, cause } = {}) {
+		super(message, { cause });
 		this.code = code;
+		this.phase = phase;
+	}
+}
+
+async function documentIO(phase, operation, engineMessage) {
+	try {
+		return await operation();
+	} catch (cause) {
+		throw new Failure(
+			engineMessage ? "ENGINE_UNAVAILABLE" : "PROCESSING_FAILED",
+			engineMessage ?? (cause instanceof Error ? cause.message : String(cause)),
+			{ phase, cause },
+		);
 	}
 }
 
@@ -26,7 +39,9 @@ function argumentsFrom(argv) {
 		process.stdout.write(`${usage}\n`);
 		return undefined;
 	}
-	for (let index = 0; index < argv.length; index += 2) {
+	// Internal launch flag. The standalone CLI still resolves user-supplied paths.
+	const hostSnapshot = argv[0] === "--host-snapshot";
+	for (let index = hostSnapshot ? 1 : 0; index < argv.length; index += 2) {
 		const name = argv[index]?.startsWith("--") ? argv[index].slice(2) : "";
 		const value = argv[index + 1];
 		if (!accepted.has(name) || Object.hasOwn(values, name) || !value || value.startsWith("--"))
@@ -37,7 +52,10 @@ function argumentsFrom(argv) {
 		throw new Failure("INVALID_ARGUMENT", "--input, --pdfjs-entry and --pdfjs-root are required.");
 	if (!isAbsolute(values["pdfjs-entry"]) || !isAbsolute(values["pdfjs-root"]))
 		throw new Failure("INVALID_ARGUMENT", "PDF.js entry and root must be absolute paths from load_workspace_dependencies.");
+	if (hostSnapshot && (!isAbsolute(values.input) || !values.output || !isAbsolute(values.output)))
+		throw new Failure("INVALID_ARGUMENT", "Host snapshot input and output require absolute paths.");
 	return {
+		hostSnapshot,
 		input: values.input,
 		entry: values["pdfjs-entry"],
 		root: values["pdfjs-root"],
@@ -112,29 +130,32 @@ function prefix(text, maximum) {
 }
 
 async function main(args) {
-	const sourcePath = await realpath(args.input);
+	// Hosted inputs were created and resolved by the Host outside the sandbox.
+	const sourcePath = args.hostSnapshot ? args.input : await documentIO("input_resolve", () => realpath(args.input));
 	if (extname(sourcePath).toLowerCase() !== ".pdf") throw new Failure("UNSUPPORTED_FORMAT", "Input must be a PDF.");
-	const before = await stat(sourcePath);
+	const readStat = () => documentIO("input_stat", () => stat(sourcePath));
+	const before = await readStat();
 	if (!before.isFile()) throw new Failure("INVALID_INPUT", "Input must be a regular file.");
 	if (before.size > LIMITS.maxInputBytes) throw new Failure("INPUT_TOO_LARGE", `Input is ${before.size} bytes; limit is ${LIMITS.maxInputBytes} bytes.`);
-	const bytes = await readFile(sourcePath);
-	if (!sameFile(before, await stat(sourcePath))) throw new Failure("SOURCE_CHANGED", "Input changed during reading.");
+	const bytes = await documentIO("input_read", () => readFile(sourcePath));
+	if (!sameFile(before, await readStat())) throw new Failure("SOURCE_CHANGED", "Input changed during reading.");
 	const hash = createHash("sha256").update(bytes).digest("hex");
-	let root, entry;
-	try {
-		[root, entry] = await Promise.all([realpath(args.root), realpath(args.entry)]);
-	} catch {
-		throw new Failure("ENGINE_UNAVAILABLE", "Product PDF.js entry or package root is unavailable.");
-	}
+	// The Host verifies the packaged entry and package root before launching this worker.
+	const [root, entry] = args.hostSnapshot
+		? [args.root, args.entry]
+		: await documentIO(
+			"engine_resolve",
+			() => Promise.all([realpath(args.root), realpath(args.entry)]),
+			"Product PDF.js entry or package root is unavailable.",
+		);
 	if (!within(root, entry) || relative(root, entry).split(sep).join("/") !== "legacy/build/pdf.mjs")
-		throw new Failure("ENGINE_UNAVAILABLE", "PDF.js entry is outside the declared package root.");
+		throw new Failure("ENGINE_UNAVAILABLE", "PDF.js entry is outside the declared package root.", { phase: "engine_resolve" });
 	const { directories, LocalBinaryDataFactory } = resourceFactory(root);
-	let pdfjs;
-	try {
-		pdfjs = await import(pathToFileURL(entry).href);
-	} catch {
-		throw new Failure("ENGINE_UNAVAILABLE", "Product PDF.js entry could not be loaded.");
-	}
+	const pdfjs = await documentIO(
+		"engine_load",
+		() => import(pathToFileURL(entry).href),
+		"Product PDF.js entry could not be loaded.",
+	);
 	const task = pdfjs.getDocument({
 		data: new Uint8Array(bytes),
 		cMapUrl: directories.cMapUrl.href,
@@ -191,7 +212,11 @@ async function main(args) {
 	} finally {
 		await task.destroy();
 	}
-	if (!sameFile(before, await stat(sourcePath)) || (await digest(sourcePath)) !== hash || !sameFile(before, await stat(sourcePath)))
+	if (
+		!sameFile(before, await readStat()) ||
+		(await documentIO("input_read", () => digest(sourcePath))) !== hash ||
+		!sameFile(before, await readStat())
+	)
 		throw new Failure("SOURCE_CHANGED", "Input changed during processing; the result was discarded.");
 	const result = {
 		schemaVersion: 1, ok: true, operation: "read", format: "pdf",
@@ -206,8 +231,9 @@ async function main(args) {
 		limits: { maxUnits: args.maxUnits, maxTextChars: args.maxTextChars, maxInputBytes: LIMITS.maxInputBytes },
 	};
 	if (args.output) {
-		await writeFile(args.output, `${JSON.stringify(result, null, 2)}\n`, { flag: "wx" });
-		process.stdout.write(`${JSON.stringify({ ok: true, file: (await realpath(args.output)), partial: result.partial })}\n`);
+		await documentIO("output_write", () => writeFile(args.output, `${JSON.stringify(result, null, 2)}\n`, { flag: "wx" }));
+		const file = args.hostSnapshot ? args.output : await documentIO("output_resolve", () => realpath(args.output));
+		process.stdout.write(`${JSON.stringify({ ok: true, file, partial: result.partial })}\n`);
 	} else process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
@@ -216,6 +242,13 @@ try {
 	if (args) await main(args);
 } catch (error) {
 	const code = error instanceof Failure ? error.code : error?.name === "PasswordException" ? "PASSWORD_PROTECTED" : error?.name === "InvalidPDFException" ? "INVALID_DOCUMENT" : "PROCESSING_FAILED";
-	process.stderr.write(`${JSON.stringify({ ok: false, operation: "read", error: { code, message: error instanceof Error ? error.message : String(error) } })}\n`);
+	const detail = {
+		code,
+		message: error instanceof Error ? error.message : String(error),
+		phase: error instanceof Failure ? error.phase : undefined,
+		systemCode: typeof error?.cause?.code === "string" ? error.cause.code : undefined,
+		errno: typeof error?.cause?.errno === "number" ? error.cause.errno : undefined,
+	};
+	process.stderr.write(`${JSON.stringify({ ok: false, operation: "read", error: detail })}\n`);
 	process.exitCode = 1;
 }

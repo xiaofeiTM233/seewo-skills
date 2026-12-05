@@ -193,33 +193,42 @@ class OfficeCLITest(unittest.TestCase):
         self.assertIn("ASSET_COVERAGE_PARTIAL", [warning["code"] for warning in all_slides["warnings"]])
 
     def test_pptx_reports_permission_error_at_the_failed_input_step(self):
-        source = self.root / "source.pptx"
-        Presentation().save(source)
+        source = self.root.resolve() / "source.pptx"
+        output = source.with_name("content.json")
+        presentation = Presentation()
+        presentation.slides.add_slide(presentation.slide_layouts[0]).shapes.title.text = "Sandbox snapshot fixture"
+        presentation.save(source)
         simulate_denial = """
 import errno, runpy, sys
 from pathlib import Path
 from unittest.mock import patch
 
-method, script, source = sys.argv[1:]
+method, script, source, output, *options = sys.argv[1:]
 original = getattr(Path, method)
-def deny_source(path, *args, **kwargs):
-    if path.name == Path(source).name:
+def deny_resolution(path, *args, **kwargs):
+    if path.name in (Path(source).name, Path(output).name):
         error = PermissionError(errno.EACCES, "fixture denied", str(path))
         error.winerror = 5
         raise error
     return original(path, *args, **kwargs)
 
-sys.argv = [script, "--input", source]
-with patch.object(Path, method, deny_source):
+sys.argv = [script, "--input", source, "--output", output, *options]
+with patch.object(Path, method, deny_resolution):
     runpy.run_path(script, run_name="__main__")
 """
-        for method, phase in (("resolve", "input_resolve"), ("stat", "input_stat")):
+        def read_with_denial(method, *options):
+            return subprocess.run(
+                [sys.executable, "-I", "-B", "-c", simulate_denial, method,
+                 str(SCRIPTS / "read_office.py"), str(source), str(output), *options],
+                capture_output=True, timeout=30,
+            )
+
+        for method, phase, options in (
+            ("resolve", "input_resolve", ()),
+            ("stat", "input_stat", ("--host-snapshot",)),
+        ):
             with self.subTest(phase=phase):
-                result = subprocess.run(
-                    [sys.executable, "-I", "-B", "-c", simulate_denial, method,
-                     str(SCRIPTS / "read_office.py"), str(source)],
-                    capture_output=True, timeout=30,
-                )
+                result = read_with_denial(method, *options)
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, b"")
                 error = json.loads(result.stderr)["error"]
@@ -227,6 +236,12 @@ with patch.object(Path, method, deny_source):
                 self.assertEqual(error["phase"], phase)
                 self.assertEqual(error["winerror"], 5)
                 self.assertEqual(error["errno"], 13)
+
+        result = read_with_denial("resolve", "--host-snapshot")
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8"))
+        self.assertEqual(json.loads(result.stdout), {"ok": True, "file": str(output), "partial": False})
+        content = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(content["units"][0]["text"], "Sandbox snapshot fixture")
 
     def test_xlsx_formula_cache_range_and_picture(self):
         source = self.root / "sheet.xlsx"

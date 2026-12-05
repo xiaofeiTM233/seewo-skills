@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, truncate, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { preparePdfjsPackage } from "../../../apps/desktop/scripts/document-runtime-pdfjs.mjs";
 import { chinesePdfFixture, unusualMappingPdfFixture } from "./pdf-fixture.mjs";
@@ -55,6 +55,83 @@ test("relocated PDF script reads CJK maps and reports limits without system depe
 	assert.equal(saved.status, 0, saved.stderr);
 	assert.equal(JSON.parse(saved.stdout).partial, false);
 	assert.equal(JSON.parse(await readFile(output, "utf8")).units[0].text, "你好中文");
+	await t.test("Host snapshot uses verified paths and preserves the phase and system code on failure", async () => {
+		const snapshot = await realpath(input);
+		const destination = join(await realpath(temp), "sandbox snapshot.json");
+		const packageRoot = await realpath(root);
+		const packageEntry = await realpath(entry);
+		const hook = join(temp, "sandbox-path-guard.mjs");
+		await writeFile(
+			hook,
+			`import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+const argument = (flag) => process.argv[process.argv.indexOf(flag) + 1];
+const resolve = fs.realpath;
+const read = fs.readFile;
+const blocked = process.env.PDF_TEST_BLOCK_REALPATH.split(",").map(argument);
+const denied = () => Object.assign(new Error("Fixture denied access"), { code: "EACCES" });
+fs.realpath = (path, ...options) => blocked.includes(path) ? Promise.reject(denied()) : resolve(path, ...options);
+fs.readFile = (path, ...options) => process.env.PDF_TEST_BLOCK_INPUT === "1" && path === argument("--input")
+	? Promise.reject(denied())
+	: read(path, ...options);
+syncBuiltinESMExports();\n`,
+		);
+		const invokeSnapshot = (flags, {
+			pdf = snapshot,
+			pdfjsEntry = packageEntry,
+			blockRealpath = "--input,--output,--pdfjs-root,--pdfjs-entry",
+			blockInput = false,
+		} = {}) => spawnSync(
+			process.execPath, [
+				"--import", pathToFileURL(hook).href, script, ...flags,
+				"--input", pdf, "--pdfjs-entry", pdfjsEntry, "--pdfjs-root", packageRoot,
+				"--pages", "1", "--output", destination,
+			],
+			{
+				cwd: temp,
+				env: { ...environment, PDF_TEST_BLOCK_REALPATH: blockRealpath, PDF_TEST_BLOCK_INPUT: blockInput ? "1" : "" },
+				encoding: "utf8",
+				timeout: 30_000,
+				windowsHide: true,
+			},
+		);
+		const errorReceipt = (result) => {
+			assert.ifError(result.error);
+			assert.notEqual(result.status, 0);
+			const json = result.stderr.split("\n").findLast((line) => line.startsWith("{"));
+			assert(json, result.stderr);
+			return JSON.parse(json).error;
+		};
+		assert.deepEqual(errorReceipt(invokeSnapshot([])), {
+			code: "PROCESSING_FAILED",
+			message: "Fixture denied access",
+			phase: "input_resolve",
+			systemCode: "EACCES",
+		});
+		assert.deepEqual(errorReceipt(invokeSnapshot([], { blockRealpath: "--pdfjs-root,--pdfjs-entry" })), {
+			code: "ENGINE_UNAVAILABLE",
+			message: "Product PDF.js entry or package root is unavailable.",
+			phase: "engine_resolve",
+			systemCode: "EACCES",
+		});
+		assert.equal(errorReceipt(invokeSnapshot(["--host-snapshot"], { pdf: "中文 样本 #%.pdf" })).code, "INVALID_ARGUMENT");
+		assert.deepEqual(errorReceipt(invokeSnapshot(["--host-snapshot"], { blockInput: true })), {
+			code: "PROCESSING_FAILED",
+			message: "Fixture denied access",
+			phase: "input_read",
+			systemCode: "EACCES",
+		});
+		const outside = join(temp, "other-package", "legacy", "build", "pdf.mjs");
+		assert.equal(errorReceipt(invokeSnapshot(["--host-snapshot"], { pdfjsEntry: outside })).phase, "engine_resolve");
+		const hosted = invokeSnapshot(["--host-snapshot"]);
+		assert.ifError(hosted.error);
+		assert.equal(hosted.status, 0, hosted.stderr);
+		assert.deepEqual(JSON.parse(hosted.stdout), { ok: true, file: destination, partial: false });
+		assert.equal(JSON.parse(await readFile(destination, "utf8")).units[0].text, "你好中文");
+		const outputError = errorReceipt(invokeSnapshot(["--host-snapshot"]));
+		assert.equal(outputError.phase, "output_write");
+		assert.equal(outputError.systemCode, "EEXIST");
+	});
 	const relativeOutput = "相对 输出 #%.json";
 	const relativeResult = spawnSync(process.execPath, [script, "--input", "中文 样本 #%.pdf", "--pdfjs-entry", entry, "--pdfjs-root", root, "--pages", "1", "--output", relativeOutput], {
 		cwd: temp, env: environment, encoding: "utf8", timeout: 30_000, windowsHide: true,
