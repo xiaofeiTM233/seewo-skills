@@ -3,44 +3,29 @@ import { fileURLToPath } from "node:url";
 import { realpath } from "node:fs/promises";
 import { LIMITS, requireThat } from "./lib/core.mjs";
 import { checkHtml } from "./lib/check.mjs";
-import { PUBLIC_CSTORE, uploadImage } from "./lib/upload.mjs";
 
-const commands = ["upload-image", "check"];
+const commands = ["check"];
 export function parseArguments(args) {
 	requireThat(commands.includes(args[0]), "COMMAND_UNKNOWN");
 	requireThat(args.length === 3 && args[1] === "--file" && args[2] && !args[2].startsWith("--"), "ARGUMENT_INVALID");
 	return { command: args[0], file: args[2] };
 }
 export async function main(args = process.argv.slice(2)) {
-	const controller = new AbortController();
-	const cancel = () => controller.abort();
-	process.once("SIGINT", cancel);
-	process.once("SIGTERM", cancel);
 	try {
 		if (args.length === 1 && args[0] === "--help")
 			return {
 				ok: true,
 				commands,
-				policyUrl: PUBLIC_CSTORE.policyUrl,
 				documentation: "references/cli.md",
 			};
-		const { command, file } = parseArguments(args);
-		const result = command === "check" ? await checkHtml(file) : await uploadImage(file, { signal: controller.signal });
-		return { ok: true, ...result };
+		const { file } = parseArguments(args);
+		return { ok: true, ...(await checkHtml(file)) };
 	} catch (error) {
 		process.exitCode = 1;
 		return {
 			ok: false,
-			error:
-				typeof error.code === "string" && /^[A-Z_]{1,64}$/.test(error.code)
-					? error.code
-					: controller.signal.aborted
-						? "CANCELLED"
-						: "OPERATION_FAILED",
+			error: typeof error.code === "string" && /^[A-Z_]{1,64}$/.test(error.code) ? error.code : "OPERATION_FAILED",
 		};
-	} finally {
-		process.removeListener("SIGINT", cancel);
-		process.removeListener("SIGTERM", cancel);
 	}
 }
 // Node resolves module URLs to canonical paths, but argv retains installation

@@ -1,12 +1,10 @@
 import { constants } from "node:fs";
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
 
 export const LIMITS = Object.freeze({
 	image: 20 * 1024 ** 2,
 	html: 100 * 1024 ** 2,
-	networkJson: 128 * 1024,
 	output: 16 * 1024,
 });
 export class WebpageError extends Error {
@@ -17,10 +15,6 @@ export class WebpageError extends Error {
 }
 export function requireThat(condition, code) {
 	if (!condition) throw new WebpageError(code);
-}
-export const digest = (value) => createHash("sha256").update(value).digest("hex");
-export function record(value) {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 export function relative(value) {
 	requireThat(

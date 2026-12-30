@@ -16,7 +16,9 @@
 
 原语可选fill、stroke（只接受六位十六进制色或none，不接受主题token）、strokeWidth（0–128）、opacity（0–1）；默认无填充、#302C27描边、线宽2、不透明。坐标绝对值≤1e6，正尺寸≤10000。源JSON≤12000字符，总节点≤128（含group），单组≤64原语，单路径≤4096字符、≤256命令。每页diagram与vector合计≤8，输出最大边2560像素。错误定位当前节点key，修复该节点即可。
 
-需要文字标注时可选`VectorGraphic`：必传key、width、height、vector；可选box、labels。每个label包含key、text、x、y、width，可选role与style；x/y/width使用viewBox坐标，组件按contain同一比例和居中偏移映射到图框。文字字号仍遵循主题与正文下限，不随viewBox缩小。label自动测量高度，需为换行留出空间。图形派生key为`${key}-graphic`，文字为`${key}-${label.key}`，不能重复；组件不接受children。
+需要文字标注时可选`VectorGraphic`：必传key、width、height、vector；可选box、labels。每个label包含key、text、x、y、width，可选maxHeight、role与style；x/y/width/maxHeight使用viewBox坐标，组件按contain同一比例和居中偏移映射到图框。文字字号仍遵循主题与正文下限，不随viewBox缩小。图形派生key为`${key}-graphic`，文字为`${key}-${label.key}`，不能重复；组件不接受children。
+
+标签默认按内容自动测高。下方有留白时只给位置和宽度，如 `{key:"axis", text:"纵轴", x:12, y:8, width:90}`。紧邻其他内容时再按实际净空设置正数 `maxHeight`。图框缩放后限制高度也会缩放，文字字号和内边距不会随图缩小。遇 `TEXT_OVERFLOW`，先核对映射后的可用宽高；单行高度不足要留足上下空间，不能只加宽。调整后复查文字与图形是否遮挡。
 
 复杂图形是图片，标签是原生可编辑文字。图形与标签分别拥有稳定key，可用于教学动画。`read elements`获得真实elementId与generatedSource；来源ready且kind为vector才能独占提交regenerateVector，见[局部编辑](editing.md)。重生成保留图框和源尺寸；标签修改用setText/setBounds，几何变化后同步检查标注位置。成功重生成不证明云端保存或跨设备恢复已验证。
 

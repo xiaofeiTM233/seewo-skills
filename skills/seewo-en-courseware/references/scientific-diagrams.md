@@ -18,7 +18,7 @@
 }
 ```
 
-`domain` 顺序为 `[xmin,xmax,ymin,ymax]`。多项式系数从最高次到常数项，支持一次至四次，每图最多两条曲线。最多 8 个点、8 条线段、2 个圆。圆使用 `circles:[{center:[x,y],radius:r}]`；线段使用 `segments:[{from:[x,y],to:[x,y],arrow:true}]`，arrow 可省略。所有坐标有限且在范围内，圆完整位于视口内；不接收任意 JavaScript 或 expression，表达式使用对象格式。
+`domain` 顺序为 `[xmin,xmax,ymin,ymax]`。每条曲线的 `label` 必须为 1–28 个非空白字符，图例占用高度，不能用空格隐藏。多项式系数从最高次到常数项，支持一次至四次，每图最多两条曲线。最多 8 个点、8 条线段、2 个圆。圆使用 `circles:[{center:[x,y],radius:r}]`；线段使用 `segments:[{from:[x,y],to:[x,y],arrow:true}]`，arrow 可省略。所有坐标有限且在范围内，圆完整位于视口内；不接收任意 JavaScript 或 expression，表达式使用对象格式。
 
 只有曲线（可带点，没有圆或线段）的数值场景默认使用独立横纵比例；可指定 `axisScale:"equal"`。几何必须等比例，禁止用 independent 拉伸圆或改变角度、长度关系。`axes:false` 关闭坐标轴，`grid:false` 关闭网格；坐标轴要求原点在范围内，tickStep 为正且最多 24 个刻度。
 

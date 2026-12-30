@@ -1,8 +1,20 @@
-import { digest, LIMITS, requireThat } from "./core.mjs";
+import { LIMITS, requireThat } from "./core.mjs";
 
-export function imageInfo(bytes) {
+// Replace only the selected image, retaining the surrounding HTML/CSS verbatim.
+export function inlineSelectedImage(html, bytes) {
+	const marker = "__SELECTED_IMAGE__";
+	const first = html.indexOf(marker);
+	requireThat(first >= 0 && first === html.lastIndexOf(marker), "IMAGE_PLACEHOLDER_MUST_APPEAR_ONCE");
+	const prefix = `data:${validatedImageMimeType(bytes)};base64,`;
+	const size = Buffer.byteLength(html) - marker.length + prefix.length + Math.ceil(bytes.length / 3) * 4;
+	requireThat(size <= LIMITS.html, "FILE_TOO_LARGE");
+	return html.replace(marker, () => prefix + bytes.toString("base64"));
+}
+
+function validatedImageMimeType(bytes) {
+	requireThat(Buffer.isBuffer(bytes), "IMAGE_INVALID");
 	requireThat(bytes.length > 0 && bytes.length <= LIMITS.image, "IMAGE_SIZE_INVALID");
-	let mimeType, extension, width, height;
+	let mimeType, width, height;
 	if (bytes.length >= 45 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
 		requireThat(bytes.readUInt32BE(8) === 13 && bytes.toString("ascii", 12, 16) === "IHDR", "IMAGE_INVALID");
 		width = bytes.readUInt32BE(16);
@@ -24,13 +36,11 @@ export function imageInfo(bytes) {
 		}
 		requireThat(end && data, "IMAGE_INVALID");
 		mimeType = "image/png";
-		extension = "png";
 	} else if (bytes.length >= 14 && /^(GIF87a|GIF89a)$/.test(bytes.toString("ascii", 0, 6))) {
 		width = bytes.readUInt16LE(6);
 		height = bytes.readUInt16LE(8);
 		requireThat(bytes[bytes.length - 1] === 0x3b && bytes.includes(0x2c, 13), "IMAGE_INVALID");
 		mimeType = "image/gif";
-		extension = "gif";
 	} else if (bytes.length >= 12 && bytes[0] === 0xff && bytes[1] === 0xd8) {
 		requireThat(bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9, "IMAGE_INVALID");
 		let at = 2;
@@ -50,7 +60,6 @@ export function imageInfo(bytes) {
 			at += size;
 		}
 		mimeType = "image/jpeg";
-		extension = "jpg";
 	} else if (
 		bytes.length >= 30 &&
 		bytes.toString("ascii", 0, 4) === "RIFF" &&
@@ -78,8 +87,7 @@ export function imageInfo(bytes) {
 		}
 		requireThat(at === bytes.length, "IMAGE_INVALID");
 		mimeType = "image/webp";
-		extension = "webp";
 	}
 	requireThat(mimeType && width > 0 && height > 0 && width * height <= 40_000_000, "IMAGE_INVALID");
-	return { mimeType, extension, width, height, bytes: bytes.length, sha256: digest(bytes) };
+	return mimeType;
 }

@@ -4,9 +4,11 @@ import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
+import { Buffer } from "node:buffer";
+import process from "node:process";
 import { checkHtml } from "../scripts/lib/check.mjs";
-import { uploadImage, boundedRequest, PUBLIC_CSTORE } from "../scripts/lib/upload.mjs";
+import { inlineSelectedImage } from "../scripts/lib/images.mjs";
 
 const png = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6vGAAAAAASUVORK5CYII=",
@@ -18,44 +20,14 @@ async function workspace(t) {
 	t.after(() => fs.rm(root, { recursive: true, force: true }));
 	return root;
 }
-function network({ policy = {}, upload, probe } = {}) {
-	const calls = [];
-	return {
-		calls,
-		fetchImpl: async (url, options) => {
-			calls.push({ url, options });
-			assert.equal(options.credentials, "omit");
-			assert.equal(options.redirect, "error");
-			if (url === PUBLIC_CSTORE.policyUrl)
-				return Response.json({
-					code: 0,
-					data: {
-						uploadUrl: "https://new-storage.example/upload",
-						formFields: [{ key: "x:appid", value: "fixture" }],
-						headerFields: [],
-						...policy,
-					},
-				});
-			if (options.method === "POST") {
-				assert.equal(options.body.get("x:appid"), "fixture");
-				assert.equal(options.body.get("file").type, "image/png");
-				assert.deepEqual(Buffer.from(await options.body.get("file").arrayBuffer()), png);
-				return upload
-					? upload()
-					: Response.json({
-							code: 0,
-							data: { fileSize: png.length, downloadUrl: "https://new-cdn.example/image.png" },
-						});
-			}
-			return probe ? probe() : new Response(png, { headers: { "content-type": "image/png" } });
-		},
-	};
-}
 
 test("check reads final HTML directly, accepts public and embedded resources, and does not write or execute", async (t) => {
 	const root = await workspace(t);
 	const content = html(
-		`<link rel="stylesheet" href="https://cdn.example/a.css"><img src="https://cdn.example/a.png"><img src="data:image/png;base64,${png.toString("base64")}"><style>body{background:url(https://cdn.example/b.png)}</style><script>throw new Error('must not execute'); fetch('https://api.example');</script><button onclick="return 1 &lt; 2">Go</button><textarea><img src="asset:example"></textarea>`,
+		`<link rel="stylesheet" href="https://cdn.example/a.css"><img src="https://cdn.example/a.png"><img src="data:image/png;base64,${png.toString("base64")}">
+		<video controls preload="metadata" src="https://cdn.example/clip.mp4"></video>
+		<audio controls><source src="https://cdn.example/lesson.mp3" type="audio/mpeg"></audio>
+		<style>body{background:url(https://cdn.example/b.png)}</style><script>throw new Error('must not execute'); fetch('https://api.example');</script><button onclick="return 1 &lt; 2">Go</button><textarea><img src="asset:example"></textarea>`,
 	);
 	await fs.writeFile(path.join(root, "index.html"), content);
 	const result = await checkHtml("index.html", { workspace: root });
@@ -84,6 +56,7 @@ test("check rejects malformed documents, invalid JS/JSON and unresolved image pl
 		[html('<button onclick="const = 1">Go</button>'), "SCRIPT_SYNTAX_INVALID"],
 		[html('<script type="application/json">{bad}</script>'), "SCRIPT_JSON_INVALID"],
 		[html('<img src="asset:hero">'), "ASSET_PLACEHOLDER_UNRESOLVED"],
+		[html('<video controls src="asset:clip"></video>'), "ASSET_PLACEHOLDER_UNRESOLVED"],
 		[html('<style>body{background:url("asset:hero")}</style>'), "ASSET_PLACEHOLDER_UNRESOLVED"],
 		[html('<img src="x" src="y">'), "HTML_ATTRIBUTE_DUPLICATE"],
 	]) {
@@ -105,96 +78,38 @@ test("file checks preserve workspace boundaries, reject links and oversized inpu
 	await assert.rejects(checkHtml("large.html", { workspace: root }), { code: "FILE_TOO_LARGE" });
 });
 
-test("upload needs only an image file, returns a directly usable URL, and creates no manifests", async (t) => {
+test("inline replaces only one selected image and leaves other resources intact", async (t) => {
 	const root = await workspace(t);
-	await fs.writeFile(path.join(root, "photo.png"), png);
-	const net = network();
-	const result = await uploadImage("photo.png", { workspace: root, fetchImpl: net.fetchImpl });
-	assert.equal(result.url, "https://new-cdn.example/image.png");
-	assert.equal(result.verification, "passed");
-	assert.equal(net.calls.length, 3);
-	assert.deepEqual(await fs.readdir(root), ["photo.png"]);
-});
-
-test("invalid images and policies stop before uploading", async (t) => {
-	const root = await workspace(t);
-	await fs.writeFile(path.join(root, "photo.png"), Buffer.from("not an image"));
-	const net = network();
-	await assert.rejects(uploadImage("photo.png", { workspace: root, fetchImpl: net.fetchImpl }), {
-		code: "IMAGE_INVALID",
-	});
-	assert.equal(net.calls.length, 0);
-	await fs.writeFile(path.join(root, "photo.png"), png);
-	for (const policy of [
-		{ uploadUrl: "http://store.example" },
-		{ uploadUrl: "https://user:password@store.example" },
-		{ needCallServer: true },
-	]) {
-		const fake = network({ policy });
-		await assert.rejects(uploadImage("photo.png", { workspace: root, fetchImpl: fake.fetchImpl }));
-		assert.equal(fake.calls.length, 1);
-	}
-});
-
-test("uncertain uploads are reported without automatic retry; explicit rejection is distinct", async (t) => {
-	const root = await workspace(t);
-	await fs.writeFile(path.join(root, "photo.png"), png);
-	for (const [upload, code] of [
-		[
-			() => {
-				throw new Error("disconnect");
-			},
-			"UPLOAD_RESULT_UNKNOWN",
-		],
-		[() => new Response("broken", { status: 200 }), "UPLOAD_RESULT_UNKNOWN"],
-		[() => new Response("down", { status: 500 }), "UPLOAD_RESULT_UNKNOWN"],
-		[() => new Response("denied", { status: 403 }), "ACCESS_DENIED"],
-		[() => Response.json({ code: 1 }), "UPLOAD_FAILED"],
-	]) {
-		const net = network({ upload });
-		await assert.rejects(uploadImage("photo.png", { workspace: root, fetchImpl: net.fetchImpl }), { code });
-		assert.equal(net.calls.filter((call) => call.options.method === "POST").length, 1);
-	}
-});
-
-test("successful upload retains URL when anonymous verification fails", async (t) => {
-	const root = await workspace(t);
-	await fs.writeFile(path.join(root, "photo.png"), png);
-	const net = network({ probe: () => new Response("unavailable", { status: 503 }) });
-	const result = await uploadImage("photo.png", { workspace: root, fetchImpl: net.fetchImpl });
-	assert.equal(result.verification, "PUBLIC_URL_UNAVAILABLE");
-	assert.equal(result.url, "https://new-cdn.example/image.png");
-	assert.equal(net.calls.length, 3);
-});
-
-test("network reads remain bounded and cancellable", async () => {
-	await assert.rejects(
-		boundedRequest("https://example.com", {}, { maximum: 2, fetchImpl: async () => new Response("too long") }),
-		{ code: "RESPONSE_TOO_LARGE" },
+	const source = html(
+		'<style>main{background:url("__SELECTED_IMAGE__");color:red}header{background:url("https://cdn.example/logo.png")}</style><main>教学内容</main>',
 	);
-	const controller = new AbortController();
-	controller.abort();
-	await assert.rejects(
-		boundedRequest(
-			"https://example.com",
-			{},
-			{
-				signal: controller.signal,
-				fetchImpl: async (_url, options) => {
-					options.signal.throwIfAborted();
-				},
-			},
-		),
-	);
+	const result = inlineSelectedImage(source, png);
+	assert.equal(result, source.replace("__SELECTED_IMAGE__", `data:image/png;base64,${png.toString("base64")}`));
+	assert.throws(() => inlineSelectedImage(result, png), { code: "IMAGE_PLACEHOLDER_MUST_APPEAR_ONCE" });
+	await fs.writeFile(path.join(root, "inline.html"), result);
+	assert.equal((await checkHtml("inline.html", { workspace: root })).staticChecks, "passed");
 });
 
-test("CLI runs from installed path with spaces, exposes only upload/check, rejects legacy commands", async (t) => {
+test("inline rejects invalid images and duplicate placeholders", () => {
+	const source = '<img src="__SELECTED_IMAGE__">';
+	assert.throws(() => inlineSelectedImage(html(source), Buffer.from("bad")), { code: "IMAGE_INVALID" });
+	assert.throws(() => inlineSelectedImage(html(source.repeat(2)), png), { code: "IMAGE_PLACEHOLDER_MUST_APPEAR_ONCE" });
+});
+
+test("CLI runs from installed path with spaces, exposes only check, rejects legacy commands", async (t) => {
 	const root = await workspace(t);
 	const installed = path.join(root, "skill with spaces");
 	await fs.cp(fileURLToPath(new URL("../scripts", import.meta.url)), installed, { recursive: true });
 	const invoke = (args) =>
 		spawnSync(process.execPath, [path.join(installed, "webpage.mjs"), ...args], { cwd: root, encoding: "utf8" });
-	assert.deepEqual(JSON.parse(invoke(["--help"]).stdout).commands, ["upload-image", "check"]);
+	assert.deepEqual(JSON.parse(invoke(["--help"]).stdout), {
+		ok: true,
+		commands: ["check"],
+		documentation: "references/cli.md",
+	});
+	const removed = invoke(["upload-image", "--file", "scene.png"]);
+	assert.equal(removed.status, 1);
+	assert.equal(JSON.parse(removed.stdout).error, "COMMAND_UNKNOWN");
 	for (const command of ["init", "draft", "build", "commit", "history", "restore", "add-image"]) {
 		const result = invoke([command]);
 		assert.equal(result.status, 1);

@@ -1,8 +1,10 @@
-# 图片与公开发布
+# 配图与媒体公开发布
 
-素材来自用户明确指定的可读文件或 `tools.images_create` 返回的工作区图片，不自动将对话附件物化。默认公有链接交付，已有可用公有链接可以直接引用；选定的本地图片按授权范围用 `upload-image --file` 上传。支持 PNG/JPEG/WebP/GIF，不上传 SVG。不扫描目录或附件数据库，不把内部 handle 当作图片链接。
+用户要求使用对话原图时，先取该图随消息提供的 `ref`。缺少引用时直接调用原生工具 `user_images({action:"list"})`，按需将返回的 `nextOffset` 作为下一次的 `offset`。列表按消息从新到旧排列，同条消息内按发送顺序排列。结合上下文、文件名和尺寸选图，仍有歧义才请用户指明。不要扫描其他会话目录或附件数据库。
 
-按用户已授权的范围公开选定图片，沿用宿主执行审批，不另建确认 token。公有链接的持有者可能访问图片；本地删文件不会撤回公有链接。不适合公开的图片直接转成 data URL 内嵌。
+对选定图片直接调用 `user_images({action:"materialize", ref})`，用返回的 `path` 读取工作区副本。取得副本不改变用户指定的使用范围。不能把本地路径、`ref`、`assetId` 或私有签名链接当作公有地址。修改已发布作品时，写回原 HTML 并核对原图实际可见，获准保存后按原路径发布。其他素材可来自用户指定的可读文件或 `tools.images_create` 返回的工作区图片。
+
+用户要求仅本地使用、拒绝公开或素材不宜公开时，不提交公开上传，也不把素材内嵌到云端网页。按许可交付本地 HTML 或换用可公开素材。若敏感内容的使用范围不清楚，先澄清。
 
 ## 配图决策与执行
 
@@ -30,45 +32,38 @@
 }
 ```
 
-读取工具返回的工作区图片路径，查看实际图像后决定采用、调整或替换；显示比例不适合时优先调整容器与 object-fit/object-position，不能拉伸图像。通过 `upload-image --file <图片路径>` 取得公有链接后直接引用。不要把整个可交互网页生成为一张图片，也不要依赖生图模型准确绘制文字、公式、地图坐标或站点顺序。
+读取工具返回的工作区图片路径，查看实际图像后决定采用、调整或替换；显示比例不适合时优先调整容器与 object-fit/object-position，不能拉伸图像。不要把整个可交互网页生成为一张图片，也不要依赖生图模型准确绘制文字、公式、地图坐标或站点顺序。配图工具不可用、审批拒绝或服务失败时保留已有素材，必要时用矢量图替代并说明限制。
 
-图片准备和 Cstore 发布分别判断：用户明确要求离线、所选图片未获公开授权/不宜公开，或本次实际上传失败时，保留图片并直接转成 data URL 内嵌交付。交付时说明内嵌原因。历史 CDN 延迟或旧环境变量缺失不等于本次上传失败，不因此默认内嵌。仍遵守 HTML 大小预算，必要时缩图。工具未注册、审批拒绝或服务失败才属于配图能力受限；说明真实原因，保留现有素材并做明确的矢量降级，不能声称已生图或已达到插画效果。
+## 在线图片与音视频
 
-## 内置上传与失败处理
+优先复用可用且获准引用的公有链接。同一文件只上传一次，复用原地址。以视频为主的网页直接使用 `<video controls preload="metadata">`，音频使用 `<audio controls preload="metadata">`。提供加载、播放失败和网络中断提示，章节跳转复用同一个播放器。避免把大段音视频写入在线 HTML。
 
-入口内置于 `scripts/lib/upload.mjs`，当前固定使用 Bloom **正式环境**，与脚本及 `webpage.mjs --help` 返回的 `policyUrl` 一致：
+上传工具允许 PNG、JPEG、WebP、GIF（单张 ≤20 MiB）、MP4（≤100 MiB）、MP3 和 WAV（PCM 或 IEEE 浮点，单个 ≤50 MiB）。工作区外的文件须先在授权范围内复制到会话工作区。禁止修改扩展名冒充支持的格式。
 
-```text
-https://bloom.seewo.com/bloom/api/cstore-public-upload/get-upload-policy
-```
-
-无需环境变量、Host 配置或上传/CDN 域名白名单；不会自动跟随 Desktop 的测试/正式环境切换，也不提供运行时端点切换参数。仅允许测试环境上传的任务不执行此正式环境上传命令，按公开授权边界使用本地内嵌交付。按 policy 返回的 formFields/headerFields 组装 multipart，将图片作为 file 上传到 uploadUrl，直接返回 downloadUrl。无需业务 Cookie、Token 或 Cstore 密钥，也不自己计算签名。要求服务端通知的 policy 暂不支持。
-
-只保留 HTTPS、基础协议、文件大小/格式和超时检查，不自动跟随重定向。policy 获取和匿名图片探测默认 30 秒，上传 60 秒。上传后匿名 GET 验证图片类型与 SHA-256；不保存 policy、回执缓存或本地上传状态。
-
-- `verification:passed`：本次匿名探测通过，可以使用返回的 `url`。有效期仍由服务决定，不承诺永久；不要删除 URL 查询参数。
-- `ok:true` 但 `verification` 非 passed：服务已返回图片链接，探测失败。保留并检查返回的 URL，不因探测失败立即重传。
-- `UPLOAD_RESULT_UNKNOWN`：发送后断连、超时或返回无法确认，云端可能已有对象。停止自动重试，说明情况，再按已有授权决定是否重新执行；脚本不承诺幂等。
-- `ACCESS_DENIED` / `POLICY_FAILED` / `UPLOAD_FAILED`：说明失败；可以继续内嵌交付，不导出登录凭据补齐。
-
-脚本一次只处理所选图片；多图逐张上传，将成功链接直接写进 HTML 并复用，不因后续失败重复上传前序图片。公有链接需联网；Canvas 读像素或导出时还需检查匿名 CORS。离线交付由 Agent 直接内嵌图片，不经过构建或导出命令。
-
-### 内嵌时只替换唯一占位符
-
-仅在上述内嵌条件成立时使用。先完成必要的图片缩放/压缩，确定最终字节，再一次性写入；不要从已有 `url(...)` 中按右括号切片，也不要用正则截取、重拼整段 CSS。HTML 中预留一个 `__SELECTED_IMAGE__`，例如 `background-image:url("__SELECTED_IMAGE__")`。保留两侧引号与括号。
-
-下面的纯函数可放在本轮 Node 脚本中。`imageInfo` 复用本技能 `scripts/lib/images.mjs` 的真实格式与尺寸校验；`bytes` 由已授权文件读取，不让模型重写 base64。
+上传前说明文件和用途，提醒用户任何持链接者都能匿名访问，删除本地文件不会撤回链接。只传相对路径。工具按当前权限处理确认。受保护模式逐文件显示审批卡，完全访问模式不弹窗。不要额外发起重复确认。
 
 ```js
-function inlineSelectedImage(html, bytes, imageInfo) {
-  const marker = "__SELECTED_IMAGE__";
-  if (html.split(marker).length !== 2) {
-    throw new Error("IMAGE_PLACEHOLDER_MUST_APPEAR_ONCE");
-  }
-  const { mimeType } = imageInfo(bytes);
-  const dataUrl = `data:${mimeType};base64,${bytes.toString("base64")}`;
-  return html.replace(marker, () => dataUrl);
-}
+const r = await tools.files_uploadPublic({ path: "assets/demo.mp4" });
+text(r.status === "uploaded" ? { status: r.status, url: r.url, verification: r.verification } : r);
 ```
 
-先得到函数返回值，再写回原最终 HTML 路径；断言失败时保持原文件不动。重复调用已内嵌的文件应失败，不自动重建页面。替换后仍执行 `check --file` 与原有浏览器验收；此函数只保证不破坏占位符以外的内容，不能证明整个页面的 CSS 或交互正确。
+| 回执 | 处理方式 |
+| --- | --- |
+| `uploaded` 且 `verification: "passed"` | 匿名回读类型和摘要符合原文件，音视频还通过了分段读取检查。将 `url` 原样用于对应元素的 `src`。 |
+| `uploaded` 但 `verification` 为 `PUBLIC_URL_UNAVAILABLE`、`PUBLIC_FILE_MISMATCH` 或 `PUBLIC_RANGE_UNAVAILABLE` | 保留链接，说明无法匿名读取、文件不匹配或分段读取未通过。不自动重传，不将其作为已验证素材交付。 |
+| `failed` 或上传工具不可用 | 按 `phase` 和 `code` 说明限制，不自动重试。审批拒绝时遵循拒绝范围。 |
+| `unknown` 或发送后未得到明确回执 | 文件可能已公开，说明结果未确认，不重传或宣称上传失败。 |
+
+媒体上传与网页云保存分别核对。链接依赖网络，需实际[验收](review.md)。离线使用或上传受阻时，仅在交付范围允许的情况下内嵌。Base64 会增加约三分之一体积，最终 HTML 上限为 100 MiB。超限时先说明影响，按授权压缩或改用其他交付方式。
+
+## 内嵌图片时只替换唯一占位符
+
+必要时先缩放或压缩图片。每张图片只写入一份 data URL，例如 `<img id="hero" src="__SELECTED_IMAGE__">`，其他位置复用该元素的 `src`。不要用正则重拼 CSS，不让模型生成或输出 Base64。
+
+可在本轮 Node 脚本中从技能目录的 `scripts/lib/images.mjs` 导入 `inlineSelectedImage`，传入原 HTML 字符串和已授权图片的 Node Buffer。
+
+```js
+const finalHtml = inlineSelectedImage(html, bytes);
+```
+
+该函数只返回文本，不写文件。它校验图片格式、尺寸、体积和最终 HTML 大小，占位符缺失或重复时抛错。成功后再按原路径写回，失败时保留原文件。继续执行 `check --file` 和浏览器验收，验证图片实际加载及交互效果。

@@ -34,9 +34,9 @@
 | 柔和强调底           | `$accentSoft`，搭配 `$ink` 或 `$accent` 文字 |
 | 装饰、分隔线         | `$decorative`、`$line`                       |
 
-具体值由运行时主题单一维护；主题美术语言见 [主题分支](themes.md)。默认字体按 title/body/caption 角色与实际环境解析，不把示例截图里的可用字体当作所有设备都已安装。字号下限与有限适配继续遵循 [布局合同](layout.md#主题与自动调整)。
+具体值由运行时主题单一维护；主题美术语言见 [运行时主题与配色变化](design.md#运行时主题与配色变化)。默认字体按 title/body/caption 角色与实际环境解析，不把示例截图里的可用字体当作所有设备都已安装。字号下限与有限适配继续遵循 [布局合同](layout.md#主题与自动调整)。
 
-[manifest.json](../examples/visual/manifest.json) 的 example-garden、example-animals、example-sine 仅是固定样例验收别名，**不是当前会话可直接使用的 assetId**。真实创作先通过当前可用图片工具登记/生成素材，用工具真实回执中的 assetId 替换；不要把本地路径、远端 URL 或示例别名直接提交给课件编辑工具。按 `searchTools` / `describeTool` 核对当前登记接口，不猜登记动作名。
+[manifest.json](../examples/visual/manifest.json) 的 example-garden、example-animals、example-sine 仅是固定样例验收别名，**不是当前会话可直接使用的 assetId**。按当前图片工具声明登记或生成素材，复用真实回执中的 assetId 替换示例别名。本地路径、远端 URL 和示例别名均不能用作 assetId。
 
 garden.png 与 animals.png 是 AI 情境插画；保留其来源说明，不能当作史料或物种鉴定证据。sine.png 是由同目录确定性脚本绘制的样例，用于固定图片布局回归；它作为普通 ImagePanel 不证明科学图源码已随 EN 对象保存。真实课件需要可重生成的精确曲线时，使用 [diagram](math-visuals.md)，由工具保存结构化来源。相同主题角饰和已登记素材可复用，不每页重新生成背景。
 

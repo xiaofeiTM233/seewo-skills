@@ -1,6 +1,6 @@
 # 理科确定性绘图
 
-本节用于纯数学函数、几何与精确坐标图，不是专业学科绘图的通用替代入口。先按 [学科专业技能接入](subject-integration.md) 判定：seewo-physics-illustration 覆盖的静态物理图（包括物理曲线/数据图）执行其真实生成流程，不能因为 diagram 能画曲线就绕过。只有按 [物理图接入](physics-integration.md) 受阻并获用户明确同意替代时，才将其作为该物理图的替代实现并记录实际来源。纯数学图在当前 diagram 能准确表达时使用 `diagram` 节点，由课件生产模块的 JSXGraph → SVG → resvg PNG → 图片资产登记链路生成。
+本节用于纯数学函数、几何与精确坐标图。需要新绘的静态物理图（包括物理曲线与数据图）按 [物理图接入](physics-integration.md) 使用 seewo-physics-illustration。专业生成受阻且用户明确同意替代时，可用能准确表达物理模型的 diagram，并记录实际来源。纯数学图在 diagram 能准确表达时使用 `diagram` 节点，由课件生产模块的 JSXGraph → SVG → resvg PNG → 图片资产登记链路生成。
 
 不要用大量 EN line/shape 分段拟合 sin/cos/tan、圆弧或几何关系，也不要向用户课件插入测试线段来探索方向；模型声明数学对象，绘图引擎处理采样、投影、坐标和标注。普通容器边框、分隔线和简单流程箭头仍可用原生形状。AI 生图仅用于情境插画，不能代替精确数学图。
 
@@ -44,7 +44,9 @@ await tools.courseware_edit({
 
 ## 表达式与几何对象
 
-`domain` 为 `[xmin,xmax,ymin,ymax]`，默认等比例坐标。选能看到教学对象的范围；函数超出视口是正常情况。表达式支持 x、PI/E、四则、^、括号以及 sin/cos/tan/sqrt/abs/exp/log/ln/floor/ceil；参数放 parameters，例如 `expression:"a*sin(x)"`、`parameters:{"a":2}`。不是 JavaScript，不写 Math.sin、赋值、属性访问或自定义代码。
+`domain` 为 `[xmin,xmax,ymin,ymax]`，含函数且只有函数和点时默认 `axisScale:"independent"`（两轴独立缩放），其余默认 `"equal"`（单位长度相同，会扩展可见范围以适配图框），几何对象要求等比例。选能看到教学对象的范围；函数超出视口是正常情况。表达式支持 x、PI/E、四则、^、括号以及 sin/cos/tan/sqrt/abs/exp/log/ln/floor/ceil；参数放 parameters，例如 `expression:"a*sin(x)"`、`parameters:{"a":2}`。不是 JavaScript，不写 Math.sin、赋值、属性访问或自定义代码。
+
+同尺度比较须显式统一 `axisScale`、`domain`、图框尺寸与图例占高。含几何时两图都用 `"equal"`，图框宽高比尽量接近坐标跨度比；也可将相关对象放在同一 diagram。图例会占用绘图区，跨图对比尽量将说明放在图外。`objects` 自动确定刻度间隔，不能混用数值格式的 `tickStep`；刻度可读且同尺度时无需补齐每个刻度。刻度不一致先查这些参数，保留数学源，勿手工换算像素重画。动态构造混合对象用 `const objects: Extract<CoursewareDiagram, {objects: unknown}>["objects"] = []`。
 
 objects 按依赖顺序，最多 40 个：
 

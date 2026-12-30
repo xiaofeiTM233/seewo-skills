@@ -1,6 +1,6 @@
 ---
 name: image-materials
-description: 为教学材料、网页、课件或知识卡搜索、生成和筛选图片素材，按画面内容与用途判断匹配度，检查并复用已登记的工作区图片。
+description: 为教学材料、网页、课件或知识卡复用用户在对话中上传的图片和工作区素材，搜索、生成和筛选配图。仅查看图片或解题时无需登记素材。
 displayName: 图片素材
 description_cn: 搜索、生成和筛选适合教学的图片，核对后用于课件、教案和互动网页。
 argument-hint: 帮我找几张适合课堂展示的图片，并挑选最合适的素材。
@@ -18,7 +18,9 @@ argument-hint: 帮我找几张适合课堂展示的图片，并挑选最合适�
 
 ## 获取与核对
 
-在原生 codemode 中通过 `tools` 调用图片工具，参数直接传结构化对象。需要发现或核对参数时，使用 `searchTools` / `describeTool`；已有适用声明时直接复用。领域工具直接返回业务 DTO。每次调用仍由 Host 校验授权、撤销和业务确认；结果未知时先查询或回读，不能重放已完成写入。
+用户要求把对话中的图片用到作品里时，直接调用原生工具 `user_images({action:"materialize", ref})`，使用该图随消息提供的真实 `ref`。缺少引用时用 `user_images({action:"list"})` 查当前分支的用户图片，按需用 `offset: nextOffset` 翻页。多图按消息和发送顺序核对，仍有歧义才请用户指明。不要扫描目录、要求用户另存已有图片或用生图替代。直接复用返回的工作区相对路径 `path`、`assetId` 或 `coursewareSource`，无需重复登记。使用图片与公开上传分别判断授权。
+
+其余图片工具在原生 codemode 中通过 `tools` 调用，参数直接传结构化对象。需要发现或核对参数时，使用 `searchTools` / `describeTool`；已有适用声明时直接复用。领域工具直接返回业务 DTO。每次调用仍由 Host 校验授权、撤销和业务确认；结果未知时先查询或回读，不能重放已完成写入。
 
 本地图片需要先登记供后续复用时，调用 `images_register({path})`。它按当前文件权限读取 PNG/JPEG/WebP/GIF（最多 20 MiB），保存稳定副本并返回真实 `assetId`、相对 `path` 与 `coursewareSource`；SVG 先转 PNG。后续课件插图直接使用返回的 `coursewareSource`，同一登记可用于多页。登记不搜索、不生图、不插入课件，也不证明已经看图；按下文核对后，需要对话预览再调用 `images_select`。ID 只能在当前 Session 工作区复用。
 
